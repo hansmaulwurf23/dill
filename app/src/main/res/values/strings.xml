@@ -12,6 +12,23 @@
     <string name="share_chooser_title">Einreichen bei…</string>
     <string name="action_share_selected">Auswahl einreichen…</string>
     <string name="action_select_all">Alle auswählen</string>
+    <string name="action_mark_huk">Als bei der HUK eingereicht markieren</string>
+    <string name="action_mark_beihilfe">Als bei der Beihilfe eingereicht markieren</string>
+    <string name="action_undo">Rückgängig</string>
+    <plurals name="hint_marked_huk">
+        <item quantity="one">%d Rechnung als bei der HUK eingereicht markiert</item>
+        <item quantity="other">%d Rechnungen als bei der HUK eingereicht markiert</item>
+    </plurals>
+    <plurals name="hint_marked_beihilfe">
+        <item quantity="one">%d Rechnung als bei der Beihilfe eingereicht markiert</item>
+        <item quantity="other">%d Rechnungen als bei der Beihilfe eingereicht markiert</item>
+    </plurals>
+    <string name="action_share_next">Weiter</string>
+    <plurals name="hint_pending_share">
+        <item quantity="one">Noch %d Rechnung einreichen</item>
+        <item quantity="other">Noch %d Rechnungen einreichen</item>
+    </plurals>
+    <string name="hint_pending_share_more">Noch %1$d Rechnungen offen — die nächsten %2$d einreichen</string>
     <plurals name="selection_count">
         <item quantity="one">%d ausgewählt</item>
         <item quantity="other">%d ausgewählt</item>

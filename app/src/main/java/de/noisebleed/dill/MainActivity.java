@@ -35,6 +35,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +44,14 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String PREFS = "dill";
     private static final String PREF_EXPORT_TREE = "exportTreeUri";
+    private static final String STATE_PENDING_SHARE = "pendingShare";
+
+    /**
+     * Höchstens so viele PDFs gehen in einem Rutsch ans Share-Sheet. Die Beihilfe-App verdaut
+     * 10 auf einmal, bei 14 bleibt sie kommentarlos in "Bitte warten" hängen. Der Rest wird
+     * nach der Rückkehr als nächstes Paket angeboten.
+     */
+    private static final int MAX_PER_SHARE = 10;
 
     private BillStore store;
     private BillAdapter adapter;
@@ -57,6 +66,10 @@ public class MainActivity extends AppCompatActivity {
 
     /** Kontextleiste der Mehrfachauswahl, null wenn keine Auswahl läuft. */
     private ActionMode selectionMode;
+
+    /** IDs der Rechnungen, die nach dem aktuellen Paket noch geteilt werden sollen. */
+    private final ArrayList<String> pendingShare = new ArrayList<>();
+    private Snackbar pendingShareSnackbar;
 
     private final ActivityResultLauncher<IntentSenderRequest> scanLauncher =
             registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
@@ -122,12 +135,26 @@ public class MainActivity extends AppCompatActivity {
 
         scanButton = findViewById(R.id.scan_button);
         scanButton.setOnClickListener(v -> startScan());
+
+        if (savedInstanceState != null) {
+            ArrayList<String> pending = savedInstanceState.getStringArrayList(STATE_PENDING_SHARE);
+            if (pending != null) {
+                pendingShare.addAll(pending);
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putStringArrayList(STATE_PENDING_SHARE, pendingShare);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         refreshList();
+        offerPendingShare();
     }
 
     private void refreshList() {
@@ -216,8 +243,13 @@ public class MainActivity extends AppCompatActivity {
         public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
             int id = item.getItemId();
             if (id == R.id.action_share_selected) {
-                ShareHelper.share(MainActivity.this, scanButton, adapter.selectedBills());
+                shareInBatches(adapter.selectedBills());
                 // Auswahl beenden: nach dem Teilen geht es in der Empfänger-App weiter.
+                mode.finish();
+                return true;
+            }
+            if (id == R.id.action_mark_huk || id == R.id.action_mark_beihilfe) {
+                markSent(adapter.selectedBills(), id == R.id.action_mark_huk);
                 mode.finish();
                 return true;
             }
@@ -236,6 +268,96 @@ public class MainActivity extends AppCompatActivity {
             adapter.clearSelection();
         }
     };
+
+    /**
+     * Hakt die Rechnungen als bei HUK bzw. Beihilfe eingereicht ab — dasselbe Häkchen wie in
+     * der Detailansicht, nur für viele auf einmal. Rückgängig per Snackbar.
+     */
+    private void markSent(List<Bill> bills, boolean huk) {
+        boolean[] before = new boolean[bills.size()];
+        for (int i = 0; i < bills.size(); i++) {
+            Bill b = bills.get(i);
+            before[i] = huk ? b.sentHuk : b.sentBeihilfe;
+            if (huk) {
+                b.sentHuk = true;
+            } else {
+                b.sentBeihilfe = true;
+            }
+        }
+        store.save();
+        refreshList();
+        String message = getResources().getQuantityString(
+                huk ? R.plurals.hint_marked_huk : R.plurals.hint_marked_beihilfe, bills.size(), bills.size());
+        Snackbar.make(scanButton, message, Snackbar.LENGTH_LONG)
+                .setAction(R.string.action_undo, v -> {
+                    for (int i = 0; i < bills.size(); i++) {
+                        if (huk) {
+                            bills.get(i).sentHuk = before[i];
+                        } else {
+                            bills.get(i).sentBeihilfe = before[i];
+                        }
+                    }
+                    store.save();
+                    refreshList();
+                })
+                .show();
+    }
+
+    // ---------------------------------------------------------------- Teilen in Paketen
+
+    /** Teilt das erste Paket sofort, der Rest wartet in pendingShare auf die Rückkehr. */
+    private void shareInBatches(List<Bill> bills) {
+        pendingShare.clear();
+        dismissPendingShareSnackbar();
+        for (int i = MAX_PER_SHARE; i < bills.size(); i++) {
+            pendingShare.add(bills.get(i).id);
+        }
+        ShareHelper.share(this, scanButton, bills.subList(0, Math.min(MAX_PER_SHARE, bills.size())));
+    }
+
+    /** Nach der Rückkehr aus der Empfänger-App: das nächste Paket anbieten, falls noch eins da ist. */
+    private void offerPendingShare() {
+        // Inzwischen gelöschte Rechnungen fallen raus.
+        List<Bill> remaining = new ArrayList<>();
+        for (String id : pendingShare) {
+            Bill b = store.byId(id);
+            if (b != null) {
+                remaining.add(b);
+            }
+        }
+        if (remaining.isEmpty()) {
+            pendingShare.clear();
+            return;
+        }
+        dismissPendingShareSnackbar();
+        int next = Math.min(MAX_PER_SHARE, remaining.size());
+        String message = remaining.size() > next
+                ? getString(R.string.hint_pending_share_more, remaining.size(), next)
+                : getResources().getQuantityString(R.plurals.hint_pending_share, remaining.size(), remaining.size());
+        pendingShareSnackbar = Snackbar.make(scanButton, message, Snackbar.LENGTH_INDEFINITE)
+                .setAction(R.string.action_share_next, v -> shareInBatches(remaining))
+                .addCallback(new Snackbar.Callback() {
+                    @Override
+                    public void onDismissed(Snackbar bar, int event) {
+                        // Weggewischt heißt: Rest nicht mehr einreichen.
+                        if (event == DISMISS_EVENT_SWIPE) {
+                            pendingShare.clear();
+                        }
+                        if (pendingShareSnackbar == bar) {
+                            pendingShareSnackbar = null;
+                        }
+                    }
+                });
+        pendingShareSnackbar.show();
+    }
+
+    private void dismissPendingShareSnackbar() {
+        if (pendingShareSnackbar != null) {
+            Snackbar bar = pendingShareSnackbar;
+            pendingShareSnackbar = null;
+            bar.dismiss();
+        }
+    }
 
     // ---------------------------------------------------------------- Scannen
 
@@ -397,7 +519,7 @@ public class MainActivity extends AppCompatActivity {
             Snackbar.make(scanButton, R.string.hint_nothing_to_share, Snackbar.LENGTH_SHORT).show();
             return;
         }
-        ShareHelper.share(this, scanButton, toShare);
+        shareInBatches(toShare);
     }
 
     /** Der gemerkte Übergabeordner, oder null wenn keiner (mehr) beschreibbar ist. */
