@@ -1,5 +1,6 @@
 package de.noisebleed.dill;
 
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -9,16 +10,25 @@ import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.color.MaterialColors;
+
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 public class BillAdapter extends RecyclerView.Adapter<BillAdapter.Holder> {
 
     public interface OnBillClickListener {
         void onBillClick(Bill bill);
+
+        /** Langer Tipp: startet bzw. erweitert die Mehrfachauswahl. */
+        void onBillLongClick(Bill bill);
     }
 
     private final List<Bill> bills = new ArrayList<>();
+    /** IDs der ausgewählten Rechnungen, in Auswahlreihenfolge. Überlebt setBills(). */
+    private final Set<String> selected = new LinkedHashSet<>();
     private final OnBillClickListener listener;
 
     public BillAdapter(OnBillClickListener listener) {
@@ -29,7 +39,51 @@ public class BillAdapter extends RecyclerView.Adapter<BillAdapter.Holder> {
         bills.clear();
         bills.addAll(newBills);
         // Die Liste ist klein, ein komplettes Neuzeichnen ist billiger als DiffUtil-Pflege.
+        // Gelöschte Rechnungen aus der Auswahl werfen.
+        Set<String> ids = new LinkedHashSet<>();
+        for (Bill b : bills) {
+            ids.add(b.id);
+        }
+        selected.retainAll(ids);
         notifyDataSetChanged();
+    }
+
+    public boolean isSelecting() {
+        return !selected.isEmpty();
+    }
+
+    public void toggleSelection(Bill bill) {
+        if (!selected.remove(bill.id)) {
+            selected.add(bill.id);
+        }
+        notifyItemChanged(bills.indexOf(bill));
+    }
+
+    public void selectAll() {
+        for (Bill b : bills) {
+            selected.add(b.id);
+        }
+        notifyDataSetChanged();
+    }
+
+    public void clearSelection() {
+        selected.clear();
+        notifyDataSetChanged();
+    }
+
+    public int selectedCount() {
+        return selected.size();
+    }
+
+    /** Die ausgewählten Rechnungen in Listenreihenfolge. */
+    public List<Bill> selectedBills() {
+        List<Bill> result = new ArrayList<>();
+        for (Bill b : bills) {
+            if (selected.contains(b.id)) {
+                result.add(b);
+            }
+        }
+        return result;
     }
 
     @NonNull
@@ -42,7 +96,7 @@ public class BillAdapter extends RecyclerView.Adapter<BillAdapter.Holder> {
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         Bill bill = bills.get(position);
-        holder.bind(bill, listener);
+        holder.bind(bill, listener, selected.contains(bill.id));
     }
 
     @Override
@@ -63,7 +117,7 @@ public class BillAdapter extends RecyclerView.Adapter<BillAdapter.Holder> {
             status = itemView.findViewById(R.id.bill_status);
         }
 
-        void bind(Bill bill, OnBillClickListener listener) {
+        void bind(Bill bill, OnBillClickListener listener, boolean isSelected) {
             var context = itemView.getContext();
             doctor.setText(bill.doctor.isEmpty() ? context.getString(R.string.unknown_doctor) : bill.doctor);
 
@@ -90,7 +144,26 @@ public class BillAdapter extends RecyclerView.Adapter<BillAdapter.Holder> {
             status.setTextColor(ContextCompat.getColor(context,
                     bill.exported ? R.color.status_done : R.color.status_new));
 
+            // Ausgewählte Zeilen bekommen die Container-Farbe des Themes, in Hell und Dunkel passend.
+            if (isSelected) {
+                itemView.setBackgroundColor(MaterialColors.getColor(itemView,
+                        com.google.android.material.R.attr.colorSecondaryContainer));
+            } else {
+                itemView.setBackgroundResource(selectableBackground(itemView));
+            }
+
             itemView.setOnClickListener(v -> listener.onBillClick(bill));
+            itemView.setOnLongClickListener(v -> {
+                listener.onBillLongClick(bill);
+                return true;
+            });
+        }
+
+        private static int selectableBackground(View view) {
+            TypedValue value = new TypedValue();
+            view.getContext().getTheme().resolveAttribute(
+                    android.R.attr.selectableItemBackground, value, true);
+            return value.resourceId;
         }
     }
 }

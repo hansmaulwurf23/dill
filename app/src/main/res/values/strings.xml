@@ -10,6 +10,12 @@
     <string name="action_share">Einreichen…</string>
     <string name="action_share_all">Unverarbeitete teilen…</string>
     <string name="share_chooser_title">Einreichen bei…</string>
+    <string name="action_share_selected">Auswahl einreichen…</string>
+    <string name="action_select_all">Alle auswählen</string>
+    <plurals name="selection_count">
+        <item quantity="one">%d ausgewählt</item>
+        <item quantity="other">%d ausgewählt</item>
+    </plurals>
 
     <string name="empty_list">Noch keine Rechnungen.\nTipp auf das Scanner-Symbol, um die erste Arztrechnung zu fotografieren.</string>
 
@@ -52,6 +58,7 @@
     <string name="hint_processing">Scan wird aufbereitet und gelesen…</string>
     <string name="hint_exporting">PDFs werden kopiert…</string>
     <string name="hint_nothing_to_export">Keine unverarbeiteten Rechnungen</string>
+    <string name="hint_nothing_to_share">Keine unverarbeiteten Rechnungen, die noch bei HUK oder Beihilfe fehlen</string>
     <plurals name="hint_exported">
         <item quantity="one">%d Rechnung in den Übergabeordner kopiert</item>
         <item quantity="other">%d Rechnungen in den Übergabeordner kopiert</item>

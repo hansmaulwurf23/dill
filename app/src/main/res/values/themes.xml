@@ -4,6 +4,8 @@
     <style name="Theme.Dill" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorOnPrimary">@color/on_primary</item>
+        <!-- Kontextleiste der Mehrfachauswahl liegt über der Toolbar statt sie nach unten zu schieben. -->
+        <item name="windowActionModeOverlay">true</item>
     </style>
 
 </resources>

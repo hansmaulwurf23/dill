@@ -17,6 +17,7 @@ import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.view.ActionMode;
 import androidx.appcompat.widget.Toolbar;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -53,6 +54,9 @@ public class MainActivity extends AppCompatActivity {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private Snackbar processingSnackbar;
+
+    /** Kontextleiste der Mehrfachauswahl, null wenn keine Auswahl läuft. */
+    private ActionMode selectionMode;
 
     private final ActivityResultLauncher<IntentSenderRequest> scanLauncher =
             registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
@@ -97,10 +101,22 @@ public class MainActivity extends AppCompatActivity {
         emptyView = findViewById(R.id.empty_view);
         list = findViewById(R.id.bill_list);
         list.setLayoutManager(new LinearLayoutManager(this));
-        adapter = new BillAdapter(bill -> {
-            Intent intent = new Intent(this, BillDetailActivity.class);
-            intent.putExtra(BillDetailActivity.EXTRA_BILL_ID, bill.id);
-            startActivity(intent);
+        adapter = new BillAdapter(new BillAdapter.OnBillClickListener() {
+            @Override
+            public void onBillClick(Bill bill) {
+                if (adapter.isSelecting()) {
+                    toggleSelection(bill);
+                    return;
+                }
+                Intent intent = new Intent(MainActivity.this, BillDetailActivity.class);
+                intent.putExtra(BillDetailActivity.EXTRA_BILL_ID, bill.id);
+                startActivity(intent);
+            }
+
+            @Override
+            public void onBillLongClick(Bill bill) {
+                toggleSelection(bill);
+            }
         });
         list.setAdapter(adapter);
 
@@ -117,6 +133,7 @@ public class MainActivity extends AppCompatActivity {
     private void refreshList() {
         List<Bill> bills = store.getAll();
         adapter.setBills(bills);
+        updateSelectionMode();
         emptyView.setVisibility(bills.isEmpty() ? View.VISIBLE : View.GONE);
         list.setVisibility(bills.isEmpty() ? View.GONE : View.VISIBLE);
         updateSummary(bills);
@@ -153,6 +170,72 @@ public class MainActivity extends AppCompatActivity {
         getSupportActionBar().setSubtitle(
                 getResources().getQuantityString(R.plurals.subtitle_open, open, open, sum));
     }
+
+    // ---------------------------------------------------------------- Mehrfachauswahl
+
+    /**
+     * Langer Tipp wählt eine Rechnung aus, danach schalten normale Tipps weitere dazu oder weg.
+     * So lassen sich gezielt einige Rechnungen teilen — die Beihilfe-App bleibt bei zu vielen
+     * PDFs auf einmal kommentarlos in "Bitte warten" hängen.
+     */
+    private void toggleSelection(Bill bill) {
+        adapter.toggleSelection(bill);
+        updateSelectionMode();
+    }
+
+    /** Startet, aktualisiert oder beendet die Kontextleiste passend zur Auswahl. */
+    private void updateSelectionMode() {
+        int count = adapter.selectedCount();
+        if (count == 0) {
+            if (selectionMode != null) {
+                selectionMode.finish();
+            }
+            return;
+        }
+        if (selectionMode == null) {
+            selectionMode = startSupportActionMode(selectionCallback);
+        }
+        if (selectionMode != null) {
+            selectionMode.setTitle(getResources().getQuantityString(R.plurals.selection_count, count, count));
+        }
+    }
+
+    private final ActionMode.Callback selectionCallback = new ActionMode.Callback() {
+        @Override
+        public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+            mode.getMenuInflater().inflate(R.menu.menu_selection, menu);
+            return true;
+        }
+
+        @Override
+        public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+            return false;
+        }
+
+        @Override
+        public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+            int id = item.getItemId();
+            if (id == R.id.action_share_selected) {
+                ShareHelper.share(MainActivity.this, scanButton, adapter.selectedBills());
+                // Auswahl beenden: nach dem Teilen geht es in der Empfänger-App weiter.
+                mode.finish();
+                return true;
+            }
+            if (id == R.id.action_select_all) {
+                adapter.selectAll();
+                updateSelectionMode();
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        public void onDestroyActionMode(ActionMode mode) {
+            // Auch "Zurück" und der Haken links beenden die Auswahl.
+            selectionMode = null;
+            adapter.clearSelection();
+        }
+    };
 
     // ---------------------------------------------------------------- Scannen
 
@@ -298,13 +381,20 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * Teilt alle unverarbeiteten PDFs über das Share-Sheet — die Apps von HUK und Beihilfe
-     * nehmen sie dort direkt in ihren Einreichungs-Dialog. Der Status bleibt unverändert:
-     * ob eingereicht wurde, weiß nur der Nutzer und pflegt es per Häkchen in der Detailansicht.
+     * nehmen sie dort direkt in ihren Einreichungs-Dialog. Rechnungen, die schon bei HUK und
+     * Beihilfe als eingereicht abgehakt sind, bleiben draußen: dort gibt es nichts mehr zu tun.
+     * Der Status bleibt unverändert: ob eingereicht wurde, weiß nur der Nutzer und pflegt es per
+     * Häkchen in der Detailansicht.
      */
     private void shareUnprocessed() {
-        List<Bill> toShare = store.getUnexported();
+        List<Bill> toShare = new java.util.ArrayList<>();
+        for (Bill b : store.getUnexported()) {
+            if (!(b.sentHuk && b.sentBeihilfe)) {
+                toShare.add(b);
+            }
+        }
         if (toShare.isEmpty()) {
-            Snackbar.make(scanButton, R.string.hint_nothing_to_export, Snackbar.LENGTH_SHORT).show();
+            Snackbar.make(scanButton, R.string.hint_nothing_to_share, Snackbar.LENGTH_SHORT).show();
             return;
         }
         ShareHelper.share(this, scanButton, toShare);
